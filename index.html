@@ -101,7 +101,20 @@ function loadMozSound() {
   };
   const p = AC.decodeAudioData(u8.buffer, onOk, () => {});
   if (p && p.catch) p.catch(() => {});
+  if (window.SETHU_FEVER_B64) {
+    const fb = atob(window.SETHU_FEVER_B64), f8 = new Uint8Array(fb.length);
+    for (let i = 0; i < fb.length; i++) f8[i] = fb.charCodeAt(i);
+    const q = AC.decodeAudioData(f8.buffer, buf => { feverBuf = buf; }, () => {});
+    if (q && q.catch) q.catch(() => {});
+  }
 }
+
+// ---- Sethu's fever / sick-leave voice (sethu-fever.mp3, 6.6s) ----
+// Loudness every 50 ms (0-9), measured from the recording. Drives his eyelids so they
+// open while he talks and droop shut in the pauses (speech at 0-1.3s, 1.7-2.6s, 4.1-5.9s).
+const FEVER_ENV = '454320035776778766665432323110000256666776422698423310000000000000000000000000000346444899998743333599986312354567776420011100000000';
+const FEVER_LEN = 6.6, FEVER_TOTAL = 8.0;
+let feverBuf = null, feverAudioStart = null;
 function playClip(name, vol = 0.8, rate = 1) {
   if (!AC || !mozBuf) return null;
   const [a, b] = CLIPS[name], t = AC.currentTime, dur = (b - a) / rate;
@@ -184,6 +197,7 @@ function reset() {
   killsBy = [0, 0]; bitesBy = [0, 0];
   slapMark = 0; slapCount = 0; biteCount = 0; eyesOpen = 0; shake = 0; wakeT = 0; slowMo = 0;
   coil = null; coilTimer = rand(15, 22); talkT = 4; bubble = null; newBest = false;
+  feverDone = false; feverT = 0; feverEye = 0;
 }
 
 // ---------- mosquitoes ----------
@@ -250,9 +264,35 @@ function bite(m, t) {
   if (state !== 'play') return;
   lives--; biteCount++; bitesBy[m.face]++; shake = 0.35; eyesOpen = 0.5; sfx.bite();
   addText(t.x + 20, t.y - 30, pick(BITE_LINES), '#ff5a6e', 28);
-  addText(W / 2, 440, pick(BITE_BY).replace('#', NAMES[m.face]), '#ffb3c0', 20);
+  addText(W / 2, 392, pick(BITE_BY).replace('#', NAMES[m.face]), '#ffb3c0', 20);
   combo = 0;
   if (lives <= 0) startWake();
+  else if (!feverDone && biteCount >= 2) startFever();
+}
+
+// ---- Fever mode: 2nd bite -> Sethu half-wakes and phones the office for sick leave ----
+let feverDone = false, feverT = 0, feverEye = 0;
+function startFever() {
+  feverDone = true; state = 'fever'; feverT = 0; feverEye = 0; bubble = null;
+  stopClip(diveSrc); diveSrc = null;
+  feverAudioStart = null;
+  if (AC && feverBuf) {
+    const s = AC.createBufferSource(); s.buffer = feverBuf;
+    const g = AC.createGain(); g.gain.value = 1.0;
+    s.connect(g); g.connect(master);
+    const at = AC.currentTime + 0.5; // short beat so the bite text lands first
+    s.start(at); feverAudioStart = at;
+  }
+}
+// seconds into the voice clip (audio clock when available, so the eyes stay in sync)
+function feverVoiceT() {
+  if (AC && feverAudioStart !== null) return AC.currentTime - feverAudioStart;
+  return feverT - 0.5;
+}
+function feverLoud(t) {
+  const i = Math.floor(t * 20);
+  if (i < 0 || i >= FEVER_ENV.length) return 0;
+  return +FEVER_ENV[i] / 9;
 }
 
 function hitMosquito(m) {
@@ -349,8 +389,8 @@ function update(dt) {
       spawnMosquito();
       spawnT = Math.max(0.45, 2.1 - score * 0.035) + rand(0, 0.6);
     }
-    mosquitoes = mosquitoes.filter(m => state === 'play' && updateMosquito(m, dt, bob));
-    if (state !== 'play') mosquitoes = [];
+    mosquitoes = mosquitoes.filter(m => state === 'play' ? updateMosquito(m, dt, bob) : state === 'fever');
+    if (state !== 'play' && state !== 'fever') mosquitoes = [];
 
     coilTimer -= dt;
     if (!coil && coilTimer <= 0 && score > 3) { coil = { x: rand(80, W - 80), y: H + 30, life: 6 }; coilTimer = rand(20, 30); }
@@ -363,6 +403,22 @@ function update(dt) {
     if (snoreT <= 0) { if (mosquitoes.length < 3) sfx.snore(); snoreT = 3.2; }
   }
   if (state === 'waking') { wakeT += dt; shake = 0.2; if (wakeT > 1.6) finish(); }
+  if (state === 'fever') {
+    feverT += dt;
+    for (const m of mosquitoes) m.phase += dt * 10; // frozen in the air, wings still buzzing
+    const vt = feverVoiceT(), loud = feverLoud(vt);
+    const talking = vt >= 0 && vt < FEVER_LEN && loud > 0.25;
+    // eyes: half-open while talking (wider on loud words), quick blinks, droop shut in pauses
+    let target = talking ? clamp(0.35 + loud * 0.65, 0, 1) : (vt >= 0 && vt < FEVER_LEN ? 0.12 : 0);
+    if (talking && (vt % 1.25) < 0.12) target = 0;
+    feverEye += (target - feverEye) * Math.min(1, dt * 16);
+    if (feverT > FEVER_TOTAL) {
+      state = 'play'; feverEye = 0;
+      for (const m of mosquitoes) { m.state = 'wander'; m.wanderLeft = rand(1.2, 2.2); }
+      addText(W / 2, 330, 'LEAVE SANCTIONED ✅', '#9dffb0', 30);
+      addText(W / 2, 372, 'Dengue suspect 🦟😂', '#ffcf5a', 18);
+    }
+  }
 
   // buzz volume = closest mosquito to face
   if (AC && buzzGain) {
@@ -488,6 +544,67 @@ function drawBlanket(bob) {
   ctx.fillStyle = '#a7765c'; ctx.beginPath(); ctx.ellipse(232, 572 + bob, 18, 11, -0.3, 0, 7); ctx.fill();
 }
 
+// drawn in face-local coordinates (origin = face centre)
+function drawFeverProps(w, h) {
+  const vt = feverVoiceT(), loud = feverLoud(vt);
+  // feverish flush
+  const fl = ctx.createRadialGradient(0, h * 0.05, 5, 0, 0, w * 0.55);
+  fl.addColorStop(0, `rgba(255,40,40,${0.16 + Math.sin(time * 6) * 0.05})`); fl.addColorStop(1, 'rgba(255,40,40,0)');
+  ctx.fillStyle = fl; ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 7); ctx.fill();
+  // sweat drops sliding down
+  for (let i = 0; i < 3; i++) {
+    const p = (feverT * 0.6 + i * 0.37) % 1, x = [-w * 0.42, w * 0.38, -w * 0.05][i], y = -h * 0.32 + p * h * 0.35;
+    ctx.globalAlpha = 1 - p;
+    ctx.fillStyle = '#bfe6ff'; ctx.strokeStyle = '#5aa9e6'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, y - 8); ctx.quadraticCurveTo(x + 5, y, x, y + 4); ctx.quadraticCurveTo(x - 5, y, x, y - 8); ctx.fill(); ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+  // thermometer sticking out of the mouth (wobbles while he talks)
+  ctx.save(); ctx.translate(-w * 0.1, h * 0.23); ctx.rotate(0.35 + loud * 0.12);
+  ctx.fillStyle = '#f4f8ff'; ctx.strokeStyle = '#8899aa'; ctx.lineWidth = 1;
+  roundRect(0, -3, 62, 6, 3); ctx.fill(); ctx.stroke();
+  const temp = Math.min(104, 99 + feverT * 0.9);
+  ctx.fillStyle = '#e0202e'; ctx.fillRect(4, -1.2, 10 + (temp - 99) * 8, 2.4);
+  ctx.beginPath(); ctx.arc(62, 0, 5, 0, 7); ctx.fill();
+  ctx.restore();
+  ctx.save(); ctx.rotate(-FACE.rot);
+  drawText(temp.toFixed(1) + '°F 🔥', w * 0.62, -h * 0.42, 14, temp >= 103 ? '#ff4d4d' : '#ffd34d', 'center', 900);
+  ctx.restore();
+  // phone held to the ear
+  ctx.save(); ctx.translate(w * 0.5, -h * 0.02); ctx.rotate(0.35);
+  ctx.fillStyle = '#a7765c'; ctx.beginPath(); ctx.ellipse(4, 22, 13, 10, 0.2, 0, 7); ctx.fill(); // hand
+  ctx.fillStyle = '#15161c'; roundRect(-9, -22, 20, 40, 5); ctx.fill();
+  ctx.fillStyle = loud > 0.25 ? '#7dffb0' : '#3a8a5a'; roundRect(-6, -18, 14, 28, 3); ctx.fill();
+  ctx.fillStyle = '#15161c'; ctx.font = '11px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('📞', 1, -5);
+  ctx.restore();
+  // sound waves from the mouth while talking
+  if (loud > 0.25) {
+    ctx.strokeStyle = `rgba(255,255,255,${0.3 + loud * 0.6})`; ctx.lineWidth = 2;
+    for (let i = 1; i <= 3; i++) { ctx.beginPath(); ctx.arc(-w * 0.12, h * 0.25, 8 + i * 7 + loud * 4, 2.0, 2.9); ctx.stroke(); }
+  }
+}
+
+function drawFeverOverlay() {
+  const a = Math.min(1, feverT * 2) * (feverT > FEVER_TOTAL - 0.5 ? (FEVER_TOTAL - feverT) * 2 : 1);
+  ctx.save(); ctx.globalAlpha = Math.max(0, a);
+  // spotlight on Sethu
+  const v = ctx.createRadialGradient(FACE.x, FACE.y, 90, FACE.x, FACE.y, 520);
+  v.addColorStop(0, 'rgba(0,0,0,0)'); v.addColorStop(1, 'rgba(0,0,0,0.6)');
+  ctx.fillStyle = v; ctx.fillRect(0, 0, W, H);
+  panel(150, 120);
+  drawText('🤒 SETHU HAS FEVER!', W / 2, 185, 26, '#ff5a6e', 'center', 900);
+  const vt = feverVoiceT();
+  const msg = vt < 0 ? 'Phone ringing… 📞' : vt < FEVER_LEN ? 'Calling office for sick leave…' : 'Call ended. Back to sleep 😴';
+  drawText(msg, W / 2, 222, 16, '#d8dbff', 'center', 700);
+  // live voice meter
+  const loud = feverLoud(vt);
+  for (let i = 0; i < 9; i++) {
+    const hgt = 4 + loud * 22 * (0.5 + 0.5 * Math.sin(time * 18 + i * 1.3));
+    ctx.fillStyle = '#9dffb0'; roundRect(W / 2 - 58 + i * 13, 252 - hgt / 2, 8, hgt, 3); ctx.fill();
+  }
+  ctx.restore();
+}
+
 function drawFace(bob) {
   const sx = shake > 0 ? rand(-6, 6) * (shake / 0.4) : 0;
   ctx.save();
@@ -495,22 +612,33 @@ function drawFace(bob) {
   let rot = FACE.rot;
   if (state === 'waking' || state === 'over') rot = FACE.rot + Math.sin(time * 30) * 0.05 * (state === 'waking' ? 1 : 0);
   ctx.rotate(rot);
+  if (state === 'fever') { const s = 1 + feverLoud(feverVoiceT()) * 0.04; ctx.scale(s, s); }
   const w = FACE.w, h = FACE.h;
   // neck/shadow
   ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.beginPath(); ctx.ellipse(4, 6, w / 2, h / 2, 0, 0, 7); ctx.fill();
   if (faceImg.complete && faceImg.naturalWidth) ctx.drawImage(faceImg, -w / 2, -h / 2, w, h);
   else { ctx.fillStyle = '#b08a70'; ctx.beginPath(); ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, 7); ctx.fill(); }
 
-  // closed eyelids while sleeping
-  if (eyesOpen <= 0) {
+  // eyelids: fully closed while sleeping, partly open during the fever phone call
+  const lidClose = state === 'fever' ? 1 - feverEye : (eyesOpen <= 0 ? 1 : 0);
+  if (lidClose > 0.03) {
     const lids = [{ u: 0.19, v: 0.355, c: '#9a7660' }, { u: 0.615, v: 0.35, c: '#b48d79' }];
     for (const l of lids) {
-      const x = (l.u - 0.5) * w, y = (l.v - 0.5) * h;
-      ctx.fillStyle = l.c; ctx.beginPath(); ctx.ellipse(x, y, w * 0.115, h * 0.042, 0, 0, 7); ctx.fill();
+      const x = (l.u - 0.5) * w, y = (l.v - 0.5) * h, ew = w * 0.115, eh = h * 0.042;
       ctx.strokeStyle = '#2a1d16'; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
-      ctx.beginPath(); ctx.ellipse(x, y - 1, w * 0.09, h * 0.022, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+      if (lidClose >= 0.97) {
+        ctx.fillStyle = l.c; ctx.beginPath(); ctx.ellipse(x, y, ew, eh, 0, 0, 7); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(x, y - 1, w * 0.09, h * 0.022, 0, 0.15, Math.PI - 0.15); ctx.stroke();
+      } else { // lid slides down from the top
+        const edge = y - eh + 2 * eh * lidClose;
+        ctx.save(); ctx.beginPath(); ctx.ellipse(x, y, ew, eh, 0, 0, 7); ctx.clip();
+        ctx.fillStyle = l.c; ctx.fillRect(x - ew, y - eh - 2, ew * 2, edge - (y - eh) + 2);
+        ctx.restore();
+        ctx.beginPath(); ctx.moveTo(x - ew * 0.85, edge); ctx.quadraticCurveTo(x, edge + 3, x + ew * 0.85, edge); ctx.stroke();
+      }
     }
   }
+  if (state === 'fever') drawFeverProps(w, h);
   // bumps
   for (const b of bumps) {
     const x = (b.u - 0.5) * w, y = (b.v - 0.5) * h, r = 7 * b.size;
@@ -714,6 +842,7 @@ function draw() {
   }
   for (const t of texts) { ctx.globalAlpha = Math.min(1, t.life * 2); drawText(t.s, t.x, t.y, t.size, t.c); }
   ctx.globalAlpha = 1;
+  if (state === 'fever') drawFeverOverlay();
   ctx.restore();
 
   if (state !== 'title') drawHUD(); else drawButton(BTN.mute, 'mute');
