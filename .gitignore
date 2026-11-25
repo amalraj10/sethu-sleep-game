@@ -1,0 +1,7 @@
+# raw source media (not needed by the game)
+*.jpeg
+*.mp4
+*.mpeg
+mosquito-sound.mp3
+sethu-game.html
+.vercel
