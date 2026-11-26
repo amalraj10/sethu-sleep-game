@@ -17,6 +17,10 @@
 <img id="moz" src="mosquito.png" alt="" style="display:none">
 <img id="moz2" src="mosquito2.png" alt="" style="display:none">
 <img id="moz3" src="mosquito3.png" alt="" style="display:none">
+<img id="moz4" src="mosquito4.png" alt="" style="display:none">
+<img id="moz5" src="mosquito5.png" alt="" style="display:none">
+<img id="moz6" src="mosquito6.png" alt="" style="display:none">
+<img id="mozL" src="mosquito-lesin.png" alt="" style="display:none">
 <script src="sound.js"></script>
 <script>
 (() => {
@@ -28,7 +32,7 @@ cv.width = W * DPR; cv.height = H * DPR;
 ctx.scale(DPR, DPR);
 
 const faceImg = document.getElementById('face');
-const mozImgs = [document.getElementById('moz'), document.getElementById('moz2'), document.getElementById('moz3')];
+const mozImgs = ['moz', 'moz2', 'moz3', 'moz4', 'moz5', 'moz6', 'mozL'].map(id => document.getElementById(id));
 
 // ---------- helpers ----------
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -171,6 +175,12 @@ const sfx = {
   snore() { noise(1.2, 300, 'lowpass', 0.25, 0.5); },
   wake() { tone(300, 900, 0.6, 'sawtooth', 0.2); setTimeout(() => noise(0.4, 1800, 'bandpass', 0.6), 200); },
   coil() { tone(400, 1200, 0.4, 'sine', 0.2); },
+  // electric bat "tak-tak-tak" crackle
+  zap() {
+    for (let i = 0; i < 4; i++) setTimeout(() => { noise(0.05, 3500, 'highpass', 0.5, 0.001); tone(rand(1400, 2200), 500, 0.05, 'square', 0.08); }, i * 55);
+  },
+  // boss entrance: the recorded dive buzz, slowed down = deep and menacing
+  boss() { if (!playClip('dive', 0.9, 0.55)) tone(120, 60, 1.2, 'sawtooth', 0.2); tone(90, 45, 0.9, 'sine', 0.4); },
   whoosh() { noise(0.12, 1200, 'bandpass', 0.15, 0.03); },
 };
 
@@ -180,8 +190,20 @@ let score = 0, best = +(localStorage.getItem('sethu_best') || 0);
 let lives = 3, spawnT = 0, combo = 0, lastKill = -9;
 let mosquitoes = [], particles = [], splats = [], texts = [], zzz = [];
 let bumps = []; // {u,v,size}
-const NAMES = ['Abhinav', 'Fizyy', 'Jishnu'];
-let killsBy = [0, 0, 0], bitesBy = [0, 0, 0];
+const NAMES = ['Abhinav', 'Fizyy', 'Jishnu', 'Fidhaaaa', 'Sona', 'Shad', 'Lesin'];
+const BOSS = 6; // Lesin = the big boss mosquito
+// special power of each face (index = face)
+const TRAIT = ['', '', '', 'disguise', 'zigzag', 'clone', 'boss'];
+const UNLOCK = [0, 0, 0, 4, 2, 6]; // score needed before each regular face starts showing up
+const TRAIT_INTRO = {
+  disguise: ['🥸 MASTER OF DISGUISE', 'turns invisible… still bites!'],
+  zigzag: ['⚡ ZIG-ZAG SPEEDSTER', 'wiggles while diving'],
+  clone: ['🌀 DOUBLE TROUBLE', 'splits in two when squashed'],
+};
+const MOZ_TAUNTS = ['Pidikkaamo? 😜', 'Sethuvinte chora nalla taste aa 😋', 'Njan pinnem varum!', 'Catch me if you can!', 'O+ is my favourite 🩸', 'Bzzz… ivide aarum ille?', 'Sethu = free buffet 🍽️'];
+const BOSS_TAUNTS = ['Njan aanu MEGA LESIN 😈', 'Sethu = my blood bank 🏦', 'Ninte kai pora mone! 💪', 'Full meals today 🍛', 'Try harder 😎', 'I am the BIG kothuku!'];
+let killsBy = NAMES.map(() => 0), bitesBy = NAMES.map(() => 0);
+let nextBossAt = 12, batT = 0, batFx = null, banner = null, seenTrait = {};
 const BITE_BY = ['# bit Sethu!', '# drank Sethu’s blood!', '# scored a bite 🩸', '# says: tasty Sethu!'];
 let slapMark = 0, slapCount = 0, biteCount = 0, eyesOpen = 0, shake = 0, wakeT = 0;
 let slowMo = 0, coil = null, coilTimer = 18, talkT = 6, bubble = null, newBest = false;
@@ -195,53 +217,96 @@ const KILL_LINES = ['Got #! 💥', 'Bye bye #!', '# SQUISHED!', 'Splat, #!', 'So
 function reset() {
   score = 0; lives = 3; time = 0; spawnT = 0.6; combo = 0; lastKill = -9;
   mosquitoes = []; particles = []; splats = []; texts = []; bumps = [];
-  killsBy = [0, 0, 0]; bitesBy = [0, 0, 0];
+  killsBy = NAMES.map(() => 0); bitesBy = NAMES.map(() => 0);
+  nextBossAt = 12; batT = 0; batFx = null; banner = null; seenTrait = {};
   slapMark = 0; slapCount = 0; biteCount = 0; eyesOpen = 0; shake = 0; wakeT = 0; slowMo = 0;
   coil = null; coilTimer = rand(15, 22); talkT = 4; bubble = null; newBest = false;
   feverDone = false; feverT = 0; feverEye = 0;
 }
 
 // ---------- mosquitoes ----------
-function spawnMosquito() {
-  sfx.fly();
+function spawnMosquito(opt = {}) {
+  if (!opt.mini) sfx.fly();
   const side = Math.random() < 0.5 ? -1 : 1;
   let kind = 'normal';
   const r = Math.random();
-  if (score >= 5 && r < 0.08) kind = 'gold';
-  else if (score >= 12 && r < 0.2) kind = 'fat';
+  if (!opt.mini && score >= 5 && r < 0.08) kind = 'gold';
+  else if (!opt.mini && score >= 12 && r < 0.2) kind = 'fat';
+  // pick a face among the ones unlocked so far
+  const pool = UNLOCK.map((u, i) => i).filter(i => score >= UNLOCK[i]);
+  // a newly unlocked friend we haven't met yet always comes next
+  const fresh = pool.filter(i => TRAIT_INTRO[TRAIT[i]] && !seenTrait[TRAIT[i]]);
+  const face = opt.face !== undefined ? opt.face : fresh.length ? fresh[0] : pick(pool);
+  const trait = TRAIT[face];
   const m = {
-    kind, x: side < 0 ? -50 : W + 50, y: rand(90, 400),
-    vx: 0, vy: 0, phase: rand(0, 6.28), size: kind === 'fat' ? 1.35 : kind === 'gold' ? 1.05 : 0.95,
+    kind, x: opt.x !== undefined ? opt.x : (side < 0 ? -50 : W + 50), y: opt.y !== undefined ? opt.y : rand(90, 400),
+    vx: opt.mini ? rand(-150, 150) : 0, vy: opt.mini ? rand(-150, -50) : 0, phase: rand(0, 6.28),
+    size: opt.mini ? 0.62 : kind === 'fat' ? 1.35 : kind === 'gold' ? 1.05 : 0.95,
     hp: kind === 'fat' ? 2 : 1, state: 'wander',
-    wanderLeft: Math.max(0.7, 2.6 - score * 0.03) + rand(0, 1.6),
+    wanderLeft: (opt.mini ? 1.4 : Math.max(0.7, 2.6 - score * 0.03)) + rand(0, 1.6),
     tx: rand(40, W - 40), ty: rand(90, 420), spot: Math.floor(Math.random() * SPOTS.length),
-    aim: 0, dir: 1, hurt: 0, face: Math.floor(Math.random() * NAMES.length),
+    aim: 0, dir: 1, hurt: 0, face, trait, mini: !!opt.mini, cloakT: rand(0, 3), say: null,
   };
   if (kind === 'gold') m.wanderLeft += 1.5;
   mosquitoes.push(m);
+  // first appearance of a special mosquito -> intro banner
+  if (TRAIT_INTRO[trait] && !seenTrait[trait] && !opt.mini) {
+    seenTrait[trait] = true;
+    banner = { s: 'NEW: ' + NAMES[face].toUpperCase(), sub: TRAIT_INTRO[trait][0] + ' — ' + TRAIT_INTRO[trait][1], c: '#7df9ff', life: 2.6 };
+  }
+  return m;
+}
+
+function spawnBoss() {
+  const m = spawnMosquito({ face: BOSS, x: W / 2, y: -80 });
+  Object.assign(m, { kind: 'boss', size: 2.3, hp: 8, maxHp: 8, tx: W / 2, ty: 270, wanderLeft: 3.5, vx: 0, vy: 60 });
+  banner = { s: '⚠️ BOSS: MEGA LESIN 😈', sub: '8 hits to squash him. He dodges!', c: '#ff5a6e', life: 2.8 };
+  shake = 0.4; sfx.boss();
+  m.say = { s: pick(BOSS_TAUNTS), life: 2.5 };
 }
 function diveSpeed(m) {
+  if (m.kind === 'boss') return Math.min(70 + score * 0.6, 150);
   let s = Math.min(85 + score * 3.2, 330);
   if (m.kind === 'fat') s *= 0.7;
   if (m.kind === 'gold') s *= 1.25;
+  if (m.trait === 'zigzag') s *= 1.15;
   return s;
+}
+// disguise mosquitoes fade in and out on a 3.2 s cycle
+function cloakAlpha(m) {
+  if (m.trait !== 'disguise') return 1;
+  const c = m.cloakT % 3.2, floor = m.state === 'dive' ? 0.22 : 0.06;
+  if (c < 1.5) return 1;
+  if (c < 1.9) return 1 - (1 - floor) * (c - 1.5) / 0.4;
+  if (c < 2.8) return floor;
+  return floor + (1 - floor) * (c - 2.8) / 0.4;
 }
 
 function updateMosquito(m, dt, bob) {
   const k = slowMo > 0 ? 0.35 : 1;
   dt *= k;
   m.phase += dt * 10;
+  m.cloakT += dt;
   m.hurt = Math.max(0, m.hurt - dt);
+  const boss = m.kind === 'boss';
+  // speech bubbles: the boss taunts often, others now and then
+  if (m.say) { m.say.life -= dt; if (m.say.life <= 0) m.say = null; }
+  else if (boss ? Math.random() < dt * 0.35 : (Math.random() < dt * 0.08 && !mosquitoes.some(o => o.say))) {
+    m.say = { s: pick(boss ? BOSS_TAUNTS : MOZ_TAUNTS), life: 2 };
+  }
   if (m.state === 'wander') {
     m.wanderLeft -= dt;
-    if (dist(m.x, m.y, m.tx, m.ty) < 25) { m.tx = rand(30, W - 30); m.ty = rand(90, 430); }
+    if (dist(m.x, m.y, m.tx, m.ty) < 25) { m.tx = boss ? rand(90, W - 90) : rand(30, W - 30); m.ty = boss ? rand(240, 340) : rand(90, 430); }
     const a = Math.atan2(m.ty - m.y, m.tx - m.x);
-    const sp = (m.kind === 'gold' ? 170 : 110) + score;
+    let sp = (m.kind === 'gold' ? 170 : 110) + score;
+    if (boss) sp = 70;
+    if (m.trait === 'zigzag') sp *= 1.6;
+    if (m.mini) sp *= 1.3;
     m.vx += (Math.cos(a) * sp - m.vx) * dt * 2.5;
     m.vy += (Math.sin(a) * sp - m.vy) * dt * 2.5;
     m.x += m.vx * dt + Math.sin(m.phase * 0.7) * 0.8;
     m.y += m.vy * dt + Math.cos(m.phase * 0.9) * 0.8;
-    if (m.wanderLeft <= 0) { m.state = 'aim'; m.aim = 0.55; }
+    if (m.wanderLeft <= 0) { m.state = 'aim'; m.aim = boss ? 1.0 : 0.55; }
   } else if (m.state === 'aim') {
     m.aim -= dt;
     m.x += Math.sin(m.phase * 2) * 0.6; m.y += Math.cos(m.phase * 2.3) * 0.6;
@@ -251,7 +316,19 @@ function updateMosquito(m, dt, bob) {
     const a = Math.atan2(t.y - m.y, t.x - m.x), sp = diveSpeed(m);
     m.vx = Math.cos(a) * sp; m.vy = Math.sin(a) * sp;
     m.x += m.vx * dt + Math.sin(m.phase) * 0.5; m.y += m.vy * dt;
-    if (dist(m.x, m.y, t.x, t.y) < 6) { bite(m, t); return false; }
+    if (m.trait === 'zigzag' && dist(m.x, m.y, t.x, t.y) > 40) { // wiggle sideways while diving
+      const lat = Math.cos(m.phase * 0.9) * 190 * dt;
+      m.x += -Math.sin(a) * lat; m.y += Math.cos(a) * lat;
+    }
+    if (dist(m.x, m.y, t.x, t.y) < 6 + (boss ? 10 : 0)) {
+      bite(m, t);
+      if (boss) { // the boss bites and flies back up for another round
+        m.state = 'wander'; m.wanderLeft = rand(3, 4.5); m.ty = rand(240, 330); m.tx = rand(90, W - 90);
+        m.vy = -160; m.spot = Math.floor(Math.random() * SPOTS.length);
+        return state === 'play' || state === 'fever';
+      }
+      return false;
+    }
   }
   if (Math.abs(m.vx) > 5) m.dir = m.vx > 0 ? 1 : -1;
   return true;
@@ -296,22 +373,43 @@ function feverLoud(t) {
   return +FEVER_ENV[i] / 9;
 }
 
-function hitMosquito(m) {
+function hitMosquito(m, noDodge) {
+  const boss = m.kind === 'boss';
+  // the boss sometimes dodges your tap
+  if (boss && !noDodge && m.hp > 1 && Math.random() < 0.28) {
+    m.x = clamp(m.x + rand(-90, 90), 90, W - 90); m.y = clamp(m.y + rand(-60, 40), 240, 360);
+    m.say = { s: pick(['Ha! Missed 😜', 'Too slow!', 'Ivide undu 👋']), life: 1.4 };
+    sfx.whoosh(); return false;
+  }
   m.hp--; m.hurt = 0.15;
-  if (m.hp > 0) { sfx.whoosh(); addText(m.x, m.y - 20, 'ONE MORE!', '#ffd34d', 18); return false; }
+  if (m.hp > 0) {
+    sfx.whoosh();
+    if (boss) { shake = 0.15; tone(140, 70, 0.15, 'square', 0.15); addText(m.x, m.y - 70, '-1 💥', '#ffd34d', 22); }
+    else addText(m.x, m.y - 20, 'ONE MORE!', '#ffd34d', 18);
+    return false;
+  }
   sfx.splat();
   const now = time;
   combo = now - lastKill < 1.2 ? combo + 1 : 1; lastKill = now;
-  let pts = m.kind === 'gold' ? 5 : m.kind === 'fat' ? 2 : 1;
+  let pts = boss ? 15 : m.kind === 'gold' ? 5 : m.kind === 'fat' ? 2 : 1;
   if (combo >= 3) pts += 1;
   score += pts;
-  if (m.kind === 'gold') sfx.gold();
-  addText(m.x, m.y - 18, '+' + pts, m.kind === 'gold' ? '#ffd34d' : '#fff', 26);
-  if (combo >= 3) addText(m.x, m.y - 48, 'COMBO x' + combo + '!', '#7df9ff', 20);
+  if (m.kind === 'gold' || boss) sfx.gold();
+  addText(m.x, m.y - 18, '+' + pts, m.kind === 'gold' || boss ? '#ffd34d' : '#fff', boss ? 34 : 26);
+  if (boss) {
+    banner = { s: 'MEGA LESIN DOWN! 🎉', sub: 'Sethu sleeps peacefully… for now', c: '#ffd34d', life: 2.4 };
+    shake = 0.5; nextBossAt = score + 25;
+  } else if (combo >= 3) addText(m.x, m.y - 48, 'COMBO x' + combo + '!', '#7df9ff', 20);
+  else if (m.trait === 'disguise' && cloakAlpha(m) < 0.5) addText(m.x, m.y - 48, 'Disguise failed, ' + NAMES[m.face] + '! 🥸', '#ffb3c0', 17);
   else addText(m.x, m.y - 48, pick(KILL_LINES).replace('#', NAMES[m.face]), '#ffb3c0', 17);
+  // the clone mosquito splits into two minis the first time
+  if (m.trait === 'clone' && !m.mini) {
+    addText(m.x, m.y - 76, 'Double trouble! 🌀', '#7df9ff', 18);
+    for (let i = 0; i < 2; i++) spawnMosquito({ face: m.face, x: m.x + (i ? 18 : -18), y: m.y, mini: true });
+  }
   killsBy[m.face]++;
   splats.push({ x: m.x, y: m.y, r: 10 * m.size + rand(0, 6), life: 4, seed: Math.random() * 1000, gold: m.kind === 'gold' });
-  for (let i = 0; i < 14 * m.size; i++) {
+  for (let i = 0; i < 14 * m.size * (boss ? 2 : 1); i++) {
     const a = rand(0, 6.28), s = rand(40, 220);
     particles.push({ x: m.x, y: m.y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 40, life: rand(0.3, 0.7), r: rand(1.5, 3.5), c: m.kind === 'gold' ? '#ffd34d' : '#b0121f' });
   }
@@ -355,8 +453,23 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && sta
 function tapAt(x, y) {
   // tap feedback ring
   particles.push({ ring: true, x, y, life: 0.25, r: 6 });
-  // coil power-up
-  if (coil && dist(x, y, coil.x, coil.y) < 34) { slowMo = 5; coil = null; sfx.coil(); addText(x, y - 30, 'MOSQUITO COIL! slow-mo', '#9dffb0', 20); return; }
+  // power-ups: kothuku thiri (coil) or kothuku bat
+  if (coil && dist(x, y, coil.x, coil.y) < 36) {
+    if (coil.type === 'bat') { batT = 8; sfx.zap(); addText(x, y - 30, 'KOTHUKU BAT! ⚡ zap zap', '#ffe066', 22); }
+    else { slowMo = 5; sfx.coil(); addText(x, y - 30, 'KOTHUKU THIRI! slow-mo 🌀', '#9dffb0', 20); }
+    coil = null; return;
+  }
+  // electric bat: zaps every mosquito near the tap
+  if (batT > 0) {
+    batFx = { x, y, life: 0.3, seed: Math.random() * 99 };
+    const hit = mosquitoes.filter(m => dist(x, y, m.x, m.y) < 95 + 10 * m.size);
+    if (hit.length) {
+      sfx.zap();
+      for (const m of hit) { if (m.kind !== 'boss') m.hp = 1; if (hitMosquito(m, true)) mosquitoes.splice(mosquitoes.indexOf(m), 1); }
+      if (hit.length >= 3) addText(x, y - 60, 'TAK-TAK-TAK! ⚡x' + hit.length, '#ffe066', 22);
+      return;
+    }
+  }
   // nearest mosquito within reach
   let bestM = null, bd = 1e9;
   for (const m of mosquitoes) {
@@ -366,7 +479,8 @@ function tapAt(x, y) {
   if (bestM) { if (hitMosquito(bestM)) mosquitoes.splice(mosquitoes.indexOf(bestM), 1); return; }
   if (inFace(x, y)) {
     slapCount++; slapMark = 1.6; shake = 0.4; eyesOpen = 0.8; sfx.slap();
-    addText(x, y - 40, pick(SLAP_LINES), '#ffcf5a', 30);
+    if (batT > 0) { sfx.zap(); addText(x, y - 40, 'Bat on Sethu?! ⚡😵', '#ffe066', 26); }
+    else addText(x, y - 40, pick(SLAP_LINES), '#ffcf5a', 30);
     // every 2nd slap costs a life
     if (slapCount % 2 === 0) { lives--; addText(W / 2, 470, '-1 sleep (too many slaps!)', '#ff7b7b', 18); if (lives <= 0) startWake(); }
     else addText(W / 2, 470, 'Careful! next slap costs a life', '#ffcf5a', 16);
@@ -385,8 +499,10 @@ function update(dt) {
 
   if (state === 'play') {
     spawnT -= dt * (slowMo > 0 ? 0.5 : 1);
-    const maxActive = Math.min(1 + Math.floor(score / 7), 7);
-    if (spawnT <= 0 && mosquitoes.length < maxActive) {
+    const bossAlive = mosquitoes.some(m => m.kind === 'boss');
+    if (!bossAlive && score >= nextBossAt) spawnBoss();
+    const maxActive = Math.min(1 + Math.floor(score / 7), 7) - (bossAlive ? 2 : 0);
+    if (spawnT <= 0 && mosquitoes.length < Math.max(2, maxActive)) {
       spawnMosquito();
       spawnT = Math.max(0.45, 2.1 - score * 0.035) + rand(0, 0.6);
     }
@@ -394,7 +510,11 @@ function update(dt) {
     if (state !== 'play' && state !== 'fever') mosquitoes = [];
 
     coilTimer -= dt;
-    if (!coil && coilTimer <= 0 && score > 3) { coil = { x: rand(80, W - 80), y: H + 30, life: 6 }; coilTimer = rand(20, 30); }
+    if (!coil && coilTimer <= 0 && score > 3) {
+      coil = { x: rand(80, W - 80), y: H + 30, life: 6, type: score > 8 && Math.random() < 0.5 ? 'bat' : 'coil' };
+      coilTimer = rand(18, 26);
+    }
+    batT = Math.max(0, batT - dt);
     if (coil) { coil.y = Math.max(coil.y - dt * 120, 410); coil.life -= dt; if (coil.life <= 0) coil = null; }
     slowMo = Math.max(0, slowMo - dt);
 
@@ -437,6 +557,8 @@ function update(dt) {
   for (const s of splats) s.life -= dt; splats = splats.filter(s => s.life > 0);
   for (const t of texts) { t.life -= dt; t.y -= dt * 40; } texts = texts.filter(t => t.life > 0);
   if (bubble) { bubble.life -= dt; if (bubble.life <= 0) bubble = null; }
+  if (banner) { banner.life -= dt; if (banner.life <= 0) banner = null; }
+  if (batFx) { batFx.life -= dt; if (batFx.life <= 0) batFx = null; }
   slapMark = Math.max(0, slapMark - dt); shake = Math.max(0, shake - dt);
   if (eyesOpen < 50) eyesOpen = Math.max(0, eyesOpen - dt);
 
@@ -673,21 +795,48 @@ function drawMosquito(m, bob) {
     ctx.save();
     ctx.setLineDash([7, 7]); ctx.lineDashOffset = -time * 40;
     ctx.strokeStyle = m.state === 'aim' ? (Math.floor(time * 12) % 2 ? 'rgba(255,90,90,0.9)' : 'rgba(255,255,255,0.4)') : 'rgba(255,90,90,0.75)';
-    ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(t.x, t.y); ctx.stroke();
+    ctx.lineWidth = m.kind === 'boss' ? 4 : 2; ctx.beginPath(); ctx.moveTo(m.x, m.y); ctx.lineTo(t.x, t.y); ctx.stroke();
     ctx.setLineDash([]);
     ctx.strokeStyle = 'rgba(255,90,90,0.8)'; ctx.beginPath(); ctx.arc(t.x, t.y, 7 + Math.sin(time * 15) * 2, 0, 7); ctx.stroke();
     ctx.restore();
   }
+  const alpha = cloakAlpha(m), boss = m.kind === 'boss';
+  ctx.save(); ctx.globalAlpha = alpha;
   drawMosquitoBody(m.x, m.y, m.dir, m.size, m.phase, m.kind, m.hurt, m.state === 'dive', m.face);
-  // name tag over the head
-  drawText(NAMES[m.face], m.x + 15 * m.dir * m.size, m.y - 46 * m.size, 12, m.kind === 'gold' ? '#ffd34d' : '#fff', 'center', 800);
+  // name tag over the head (+ a little icon for special powers)
+  const tagX = m.x + 15 * m.dir * m.size, tagY = m.y - (boss ? 40 : 46) * m.size;
+  const icon = { disguise: ' 🥸', zigzag: ' ⚡', clone: ' 🌀' }[m.trait] || '';
+  if (boss) drawText('MEGA LESIN 😈', tagX, tagY - 12, 15, '#ff5a6e', 'center', 900);
+  else drawText(NAMES[m.face] + icon, tagX, tagY, m.mini ? 10 : 12, m.kind === 'gold' ? '#ffd34d' : '#fff', 'center', 800);
+  ctx.restore();
+  if (boss) { // health bar
+    const bw = 90, x0 = tagX - bw / 2, y0 = tagY;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)'; roundRect(x0 - 2, y0 - 2, bw + 4, 10, 5); ctx.fill();
+    ctx.fillStyle = m.hp > 3 ? '#ff5a6e' : '#ffd34d'; roundRect(x0, y0, bw * m.hp / m.maxHp, 6, 3); ctx.fill();
+  }
+  if (m.say) { // speech bubble
+    ctx.save(); ctx.globalAlpha = Math.min(1, m.say.life * 3) * Math.max(alpha, 0.5);
+    ctx.font = `700 ${boss ? 14 : 12}px system-ui`;
+    const tw = ctx.measureText(m.say.s).width, bx = clamp(tagX - tw / 2 - 8, 6, W - tw - 22), bh = boss ? 26 : 22;
+    // above the name tag, or below the body if that would hit the HUD
+    const below = boss || tagY - 36 < 150, by = below ? m.y + (boss ? 62 : 30 * m.size) : tagY - 36;
+    const tipX = clamp(m.x, bx + 10, bx + tw + 6);
+    ctx.fillStyle = boss ? '#ffe3e8' : '#fff'; roundRect(bx, by, tw + 16, bh, 11); ctx.fill();
+    ctx.beginPath();
+    if (below) { ctx.moveTo(tipX - 4, by + 1); ctx.lineTo(tipX + 4, by + 1); ctx.lineTo(tipX, by - 7); }
+    else { ctx.moveTo(tipX - 4, by + bh - 1); ctx.lineTo(tipX + 4, by + bh - 1); ctx.lineTo(tipX, by + bh + 7); }
+    ctx.fill();
+    ctx.fillStyle = boss ? '#9a1030' : '#2b2f5e'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+    ctx.fillText(m.say.s, bx + 8, by + bh / 2);
+    ctx.restore();
+  }
 }
 
 // mosquito with the friend's face as its head (facing right when dir = 1)
 function drawMosquitoBody(x, y, dir, size, phase, kind, hurt, diving, face = 0) {
   const mozImg = mozImgs[face];
-  const gold = kind === 'gold', fat = kind === 'fat';
-  const body = hurt > 0 ? '#ff4040' : gold ? '#e0ac1f' : fat ? '#4a1616' : '#262626';
+  const gold = kind === 'gold', fat = kind === 'fat' || kind === 'boss', bossK = kind === 'boss';
+  const body = hurt > 0 ? '#ff4040' : gold ? '#e0ac1f' : bossK ? '#4b0f3a' : fat ? '#4a1616' : '#262626';
   ctx.save();
   ctx.translate(x, y); ctx.scale(dir * size, size);
   if (diving) ctx.rotate(0.3);
@@ -726,6 +875,13 @@ function drawMosquitoBody(x, y, dir, size, phase, kind, hurt, diving, face = 0) 
     ctx.fillStyle = hurt > 0 ? 'rgba(255,40,40,0.45)' : 'rgba(255,210,60,0.28)';
     ctx.beginPath(); ctx.ellipse(0, 0, hw / 2, hh / 2, 0, 0, 7); ctx.fill();
   }
+  if (bossK) { // devil horns
+    ctx.fillStyle = '#e0202e';
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.moveTo(s * 6, -hh / 2 + 3); ctx.quadraticCurveTo(s * 14, -hh / 2 - 4, s * 13, -hh / 2 - 13);
+      ctx.quadraticCurveTo(s * 9, -hh / 2 - 3, s * 1, -hh / 2 + 5); ctx.fill();
+    }
+  }
   if (gold) { // tiny crown
     ctx.fillStyle = '#ffd34d'; ctx.beginPath();
     ctx.moveTo(-9, -hh / 2 + 1); ctx.lineTo(-9, -hh / 2 - 8); ctx.lineTo(-4, -hh / 2 - 3); ctx.lineTo(0, -hh / 2 - 10);
@@ -745,14 +901,60 @@ function drawSplat(s) {
   ctx.restore();
 }
 
+// Kerala-style electric mosquito racket, centred on the mesh
+function drawBat(x, y, s) {
+  ctx.save(); ctx.translate(x, y); ctx.scale(s, s);
+  ctx.fillStyle = '#1f6fd1'; roundRect(-5, 22, 10, 34, 4); ctx.fill();          // handle
+  ctx.fillStyle = '#ffd34d'; ctx.fillRect(-3, 30, 6, 5);                         // button
+  ctx.strokeStyle = '#1f6fd1'; ctx.lineWidth = 5; ctx.beginPath(); ctx.ellipse(0, 0, 20, 25, 0, 0, 7); ctx.stroke();
+  ctx.save(); ctx.beginPath(); ctx.ellipse(0, 0, 18, 23, 0, 0, 7); ctx.clip();
+  ctx.strokeStyle = 'rgba(220,230,255,0.7)'; ctx.lineWidth = 1;
+  for (let i = -20; i <= 20; i += 5) { ctx.beginPath(); ctx.moveTo(i, -25); ctx.lineTo(i, 25); ctx.moveTo(-20, i); ctx.lineTo(20, i); ctx.stroke(); }
+  ctx.restore(); ctx.restore();
+}
+function drawBatFx() {
+  if (!batFx) return;
+  const { x, y } = batFx, a = batFx.life / 0.3;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.strokeStyle = 'rgba(255,240,120,0.5)'; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(x, y, 95 * (1.1 - a * 0.3), 0, 7); ctx.stroke();
+  ctx.strokeStyle = '#fff6a0'; ctx.shadowColor = '#ffe066'; ctx.shadowBlur = 12; ctx.lineWidth = 2.5;
+  for (let i = 0; i < 6; i++) { // lightning bolts
+    let px = x, py = y; const ang = i / 6 * 6.28 + batFx.seed;
+    ctx.beginPath(); ctx.moveTo(px, py);
+    for (let k = 1; k <= 4; k++) { px = x + Math.cos(ang) * k * 20 + rand(-9, 9); py = y + Math.sin(ang) * k * 20 + rand(-9, 9); ctx.lineTo(px, py); }
+    ctx.stroke();
+  }
+  ctx.shadowBlur = 0; drawBat(x, y, 1.1);
+  ctx.restore();
+}
+function drawBanner() {
+  if (!banner) return;
+  const a = Math.min(1, banner.life * 2.5, (2.9 - banner.life) * 6);
+  ctx.save(); ctx.globalAlpha = Math.max(0, a);
+  ctx.fillStyle = 'rgba(8,10,28,0.85)'; roundRect(24, 296, W - 48, 76, 18); ctx.fill();
+  ctx.strokeStyle = banner.c; ctx.lineWidth = 2; ctx.stroke();
+  const s = 1 + Math.max(0, banner.life - 2.2) * 0.4;
+  ctx.translate(W / 2, 324); ctx.scale(s, s);
+  drawText(banner.s, 0, 0, 24, banner.c, 'center', 900);
+  ctx.restore();
+  ctx.save(); ctx.globalAlpha = Math.max(0, a);
+  drawText(banner.sub, W / 2, 354, 13, '#e8eaff', 'center', 700);
+  ctx.restore();
+}
+
 function drawCoil() {
   if (!coil) return;
   ctx.save(); ctx.translate(coil.x, coil.y);
   ctx.globalAlpha = coil.life < 1.5 ? (Math.floor(time * 8) % 2 ? 1 : 0.4) : 1;
+  if (coil.type === 'bat') {
+    ctx.fillStyle = 'rgba(255,230,100,0.2)'; ctx.beginPath(); ctx.arc(0, 0, 34, 0, 7); ctx.fill();
+    ctx.rotate(-0.5); drawBat(0, -6, 0.8); ctx.rotate(0.5);
+  } else {
   ctx.fillStyle = 'rgba(120,255,160,0.18)'; ctx.beginPath(); ctx.arc(0, 0, 32, 0, 7); ctx.fill();
   ctx.strokeStyle = '#3f8a3a'; ctx.lineWidth = 4;
   ctx.beginPath(); for (let a = 0; a < 6.28 * 3; a += 0.2) { const r = 3 + a * 1.2; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); } ctx.stroke();
   ctx.fillStyle = '#ff7a1a'; ctx.beginPath(); ctx.arc(26, 2, 3, 0, 7); ctx.fill();
+  }
   ctx.fillStyle = '#d8ffe0'; ctx.font = 'bold 11px system-ui'; ctx.textAlign = 'center'; ctx.fillText('TAP!', 0, 46);
   ctx.restore();
 }
@@ -796,6 +998,7 @@ function drawHUD() {
   }
   ctx.globalAlpha = 1;
   if (slowMo > 0) drawText('SLOW-MO ' + slowMo.toFixed(1) + 's', W / 2, 132, 14, '#9dffb0', 'center', 700);
+  if (batT > 0) drawText('⚡ KOTHUKU BAT ' + batT.toFixed(1) + 's', W / 2, slowMo > 0 ? 150 : 132, 14, '#ffe066', 'center', 800);
 }
 
 function drawBubble(bob) {
@@ -815,6 +1018,8 @@ function panel(y, h) {
 }
 
 function overMessage() {
+  if (killsBy[BOSS] >= 2) return `You beat MEGA LESIN ${killsBy[BOSS]} times! Legend 🏆`;
+  if (killsBy[BOSS] === 1) return 'You defeated MEGA LESIN! 🏆 Sethu is proud';
   if (score < 5) return 'Sethu got eaten alive. Mosquitoes say thanks 🦟';
   if (score < 15) return 'Sethu is now 40% mosquito bites.';
   if (score < 30) return 'Decent bodyguard. Sethu still angry.';
@@ -841,8 +1046,10 @@ function draw() {
     if (p.ring) { ctx.strokeStyle = `rgba(255,255,255,${p.life * 3})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.stroke(); }
     else { ctx.fillStyle = p.c; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }
   }
+  drawBatFx();
   for (const t of texts) { ctx.globalAlpha = Math.min(1, t.life * 2); drawText(t.s, t.x, t.y, t.size, t.c); }
   ctx.globalAlpha = 1;
+  if (state === 'play') drawBanner();
   if (state === 'fever') drawFeverOverlay();
   ctx.restore();
 
@@ -853,10 +1060,10 @@ function draw() {
     drawText("SETHU'S", W / 2, 195, 36, '#ffd34d', 'center', 900);
     drawText('SLEEPLESS NIGHT', W / 2, 236, 32, '#fff', 'center', 900);
     ctx.font = '500 15px system-ui'; ctx.fillStyle = '#d8dbff'; ctx.textAlign = 'center';
-    ctx.fillText(NAMES[0] + ', ' + NAMES[1] + ' & ' + NAMES[2] + ' want Sethu’s blood!', W / 2, 280);
+    ctx.fillText(NAMES.slice(0, 3).join(', ') + ' & gang want Sethu’s blood!', W / 2, 280);
     ctx.fillText('TAP them before they bite his face!', W / 2, 302);
-    ctx.fillText('🟡 gold = +5   🟤 fat = 2 taps   🌀 coil = slow-mo', W / 2, 332);
-    ctx.fillStyle = '#ffb3b3'; ctx.fillText('Don’t slap Sethu too much 👋', W / 2, 358);
+    ctx.fillText('🟡 +5   🟤 2 taps   ⚡ kothuku bat   🌀 thiri', W / 2, 330);
+    ctx.fillStyle = '#ff8a9a'; ctx.fillText('⚠️ Boss: MEGA LESIN 😈 · don’t slap Sethu 👋', W / 2, 356);
     const pulse = 1 + Math.sin(time * 5) * 0.05;
     ctx.save(); ctx.translate(W / 2, 410); ctx.scale(pulse, pulse);
     ctx.fillStyle = '#ff5a6e'; roundRect(-95, -24, 190, 48, 24); ctx.fill();
@@ -895,11 +1102,17 @@ function draw() {
     ctx.fillText(overMessage(), W / 2, 438);
     ctx.fillText(`Bites: ${biteCount}   ·   Slaps: ${slapCount}`, W / 2, 462);
     ctx.fillStyle = '#ffd34d';
-    NAMES.forEach((n, i) => ctx.fillText(`${n}: ${killsBy[i]} squashed, ${bitesBy[i]} bite${bitesBy[i] === 1 ? '' : 's'}`, W / 2, 490 + i * 22));
+    // two-column scoreboard: squashed 💥 / bites 🩸 per friend
+    ctx.font = '600 13px system-ui';
+    NAMES.forEach((n, i) => {
+      const col = i % 2, row = Math.floor(i / 2), x = col ? W / 2 + 92 : W / 2 - 92;
+      ctx.fillStyle = i === BOSS ? '#ff8a9a' : '#ffd34d';
+      ctx.fillText(`${i === BOSS ? '😈 ' : ''}${n}  ${killsBy[i]}💥 ${bitesBy[i]}🩸`, i === BOSS ? W / 2 : x, 486 + row * 21);
+    });
     const maxB = Math.max(...bitesBy), guilty = NAMES.filter((n, i) => bitesBy[i] === maxB);
-    const top = guilty.length === 1 ? `Biggest blood-sucker: ${guilty[0]} 🩸`
-      : guilty.length === NAMES.length ? 'All equally guilty 🦟🦟🦟' : `${guilty.join(' & ')} tied for most bites 🩸`;
-    drawText(top, W / 2, 568, 15, '#ff8a9a', 'center', 800);
+    const top = maxB === 0 ? 'Nobody got a bite in! 🛡️' : guilty.length === 1 ? `Biggest blood-sucker: ${guilty[0]} 🩸`
+      : `${guilty.slice(0, 3).join(' & ')} tied for most bites 🩸`;
+    drawText(top, W / 2, 576, 15, '#ff8a9a', 'center', 800);
     if (overT > 0.8) drawText('Tap to try again', W / 2, 612, 18, '#ffd34d', 'center', 800);
     ctx.globalAlpha = 1;
   }
