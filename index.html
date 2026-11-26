@@ -16,6 +16,7 @@
 <img id="face" src="sethu.png" alt="" style="display:none">
 <img id="moz" src="mosquito.png" alt="" style="display:none">
 <img id="moz2" src="mosquito2.png" alt="" style="display:none">
+<img id="moz3" src="mosquito3.png" alt="" style="display:none">
 <script src="sound.js"></script>
 <script>
 (() => {
@@ -27,7 +28,7 @@ cv.width = W * DPR; cv.height = H * DPR;
 ctx.scale(DPR, DPR);
 
 const faceImg = document.getElementById('face');
-const mozImgs = [document.getElementById('moz'), document.getElementById('moz2')];
+const mozImgs = [document.getElementById('moz'), document.getElementById('moz2'), document.getElementById('moz3')];
 
 // ---------- helpers ----------
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -179,8 +180,8 @@ let score = 0, best = +(localStorage.getItem('sethu_best') || 0);
 let lives = 3, spawnT = 0, combo = 0, lastKill = -9;
 let mosquitoes = [], particles = [], splats = [], texts = [], zzz = [];
 let bumps = []; // {u,v,size}
-const NAMES = ['Abhinav', 'Fizyy'];
-let killsBy = [0, 0], bitesBy = [0, 0];
+const NAMES = ['Abhinav', 'Fizyy', 'Jishnu'];
+let killsBy = [0, 0, 0], bitesBy = [0, 0, 0];
 const BITE_BY = ['# bit Sethu!', '# drank Sethu’s blood!', '# scored a bite 🩸', '# says: tasty Sethu!'];
 let slapMark = 0, slapCount = 0, biteCount = 0, eyesOpen = 0, shake = 0, wakeT = 0;
 let slowMo = 0, coil = null, coilTimer = 18, talkT = 6, bubble = null, newBest = false;
@@ -194,7 +195,7 @@ const KILL_LINES = ['Got #! 💥', 'Bye bye #!', '# SQUISHED!', 'Splat, #!', 'So
 function reset() {
   score = 0; lives = 3; time = 0; spawnT = 0.6; combo = 0; lastKill = -9;
   mosquitoes = []; particles = []; splats = []; texts = []; bumps = [];
-  killsBy = [0, 0]; bitesBy = [0, 0];
+  killsBy = [0, 0, 0]; bitesBy = [0, 0, 0];
   slapMark = 0; slapCount = 0; biteCount = 0; eyesOpen = 0; shake = 0; wakeT = 0; slowMo = 0;
   coil = null; coilTimer = rand(15, 22); talkT = 4; bubble = null; newBest = false;
   feverDone = false; feverT = 0; feverEye = 0;
@@ -214,7 +215,7 @@ function spawnMosquito() {
     hp: kind === 'fat' ? 2 : 1, state: 'wander',
     wanderLeft: Math.max(0.7, 2.6 - score * 0.03) + rand(0, 1.6),
     tx: rand(40, W - 40), ty: rand(90, 420), spot: Math.floor(Math.random() * SPOTS.length),
-    aim: 0, dir: 1, hurt: 0, face: Math.random() < 0.5 ? 0 : 1,
+    aim: 0, dir: 1, hurt: 0, face: Math.floor(Math.random() * NAMES.length),
   };
   if (kind === 'gold') m.wanderLeft += 1.5;
   mosquitoes.push(m);
@@ -712,7 +713,7 @@ function drawMosquitoBody(x, y, dir, size, phase, kind, hurt, diving, face = 0) 
   ctx.beginPath(); ctx.moveTo(18, 14); ctx.lineTo(34, 24); ctx.stroke();
   // head = friend's face (un-mirror so the face never flips)
   ctx.save(); ctx.translate(16, -4); ctx.scale(dir, 1);
-  const hw = 30, hh = 41;
+  const hh = 41, hw = mozImg.naturalWidth ? hh * mozImg.naturalWidth / mozImg.naturalHeight : 30;
   // antennae
   ctx.strokeStyle = '#111'; ctx.lineWidth = 1.3;
   ctx.beginPath(); ctx.moveTo(-5, -hh / 2 + 3); ctx.quadraticCurveTo(-12, -hh / 2 - 10, -8, -hh / 2 - 16);
@@ -852,7 +853,7 @@ function draw() {
     drawText("SETHU'S", W / 2, 195, 36, '#ffd34d', 'center', 900);
     drawText('SLEEPLESS NIGHT', W / 2, 236, 32, '#fff', 'center', 900);
     ctx.font = '500 15px system-ui'; ctx.fillStyle = '#d8dbff'; ctx.textAlign = 'center';
-    ctx.fillText('Abhinav & Fizyy want Sethu’s blood.', W / 2, 280);
+    ctx.fillText(NAMES[0] + ', ' + NAMES[1] + ' & ' + NAMES[2] + ' want Sethu’s blood!', W / 2, 280);
     ctx.fillText('TAP them before they bite his face!', W / 2, 302);
     ctx.fillText('🟡 gold = +5   🟤 fat = 2 taps   🌀 coil = slow-mo', W / 2, 332);
     ctx.fillStyle = '#ffb3b3'; ctx.fillText('Don’t slap Sethu too much 👋', W / 2, 358);
@@ -865,6 +866,8 @@ function draw() {
     const dx = Math.sin(time * 0.9), demoX = W / 2 + dx * 150, demoY = 100 + Math.sin(time * 2.3) * 18;
     drawMosquitoBody(demoX, demoY, Math.cos(time * 0.9) > 0 ? 1 : -1, 1.2, time * 10, 'normal', 0, false, 0);
     drawMosquitoBody(W - demoX, demoY + 10, Math.cos(time * 0.9) > 0 ? -1 : 1, 1.2, time * 10 + 2, 'normal', 0, false, 1);
+    const d3 = Math.sin(time * 0.6 + 1.5);
+    drawMosquitoBody(W / 2 + d3 * 170, 500 + Math.cos(time * 1.7) * 15, Math.cos(time * 0.6 + 1.5) > 0 ? 1 : -1, 1.2, time * 10 + 4, 'normal', 0, false, 2);
   }
   if (state === 'paused') {
     panel(260, 160);
@@ -879,7 +882,7 @@ function draw() {
   if (state === 'over') {
     const a = Math.min(1, overT * 3);
     ctx.globalAlpha = a;
-    panel(120, 490);
+    panel(120, 520);
     drawText('SETHU IS AWAKE 😡', W / 2, 160, 28, '#ff5a6e', 'center', 900);
     // angry face close-up
     ctx.save(); ctx.translate(W / 2, 265); ctx.rotate(Math.sin(time * 20) * 0.03);
@@ -892,11 +895,12 @@ function draw() {
     ctx.fillText(overMessage(), W / 2, 438);
     ctx.fillText(`Bites: ${biteCount}   ·   Slaps: ${slapCount}`, W / 2, 462);
     ctx.fillStyle = '#ffd34d';
-    ctx.fillText(`${NAMES[0]}: ${killsBy[0]} squashed, ${bitesBy[0]} bite${bitesBy[0] === 1 ? "" : "s"}`, W / 2, 490);
-    ctx.fillText(`${NAMES[1]}: ${killsBy[1]} squashed, ${bitesBy[1]} bite${bitesBy[1] === 1 ? "" : "s"}`, W / 2, 512);
-    const top = bitesBy[0] === bitesBy[1] ? 'Both equally guilty 🦟🦟' : `Biggest blood-sucker: ${NAMES[bitesBy[0] > bitesBy[1] ? 0 : 1]} 🩸`;
-    drawText(top, W / 2, 542, 15, '#ff8a9a', 'center', 800);
-    if (overT > 0.8) drawText('Tap to try again', W / 2, 580, 18, '#ffd34d', 'center', 800);
+    NAMES.forEach((n, i) => ctx.fillText(`${n}: ${killsBy[i]} squashed, ${bitesBy[i]} bite${bitesBy[i] === 1 ? '' : 's'}`, W / 2, 490 + i * 22));
+    const maxB = Math.max(...bitesBy), guilty = NAMES.filter((n, i) => bitesBy[i] === maxB);
+    const top = guilty.length === 1 ? `Biggest blood-sucker: ${guilty[0]} 🩸`
+      : guilty.length === NAMES.length ? 'All equally guilty 🦟🦟🦟' : `${guilty.join(' & ')} tied for most bites 🩸`;
+    drawText(top, W / 2, 568, 15, '#ff8a9a', 'center', 800);
+    if (overT > 0.8) drawText('Tap to try again', W / 2, 612, 18, '#ffd34d', 'center', 800);
     ctx.globalAlpha = 1;
   }
 }
